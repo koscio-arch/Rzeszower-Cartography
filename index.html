@@ -308,13 +308,13 @@
       <li class="legend__heading">Land use</li>
       <li><span class="legend__swatch" style="--c: rgb(183, 161, 134)"></span>
         <span><span class="legend__de">Acker</span><span class="legend__en">Arable land / plowland</span></span></li>
-      <li><span class="legend__swatch" style="--c: rgb(146, 144, 114)"></span>
+      <li><span class="legend__swatch" style="--c: rgb(163, 173, 136)"></span>
         <span><span class="legend__de">Weide</span><span class="legend__en">Pasture</span></span></li>
-      <li><span class="legend__swatch" style="--c: rgb(122, 120, 96)"></span>
+      <li><span class="legend__swatch" style="--c: rgb(139, 152,105)"></span>
         <span><span class="legend__de">Weide mit Gestruppe</span><span class="legend__en">Pasture with brushwood</span></span></li>
-      <li><span class="legend__swatch" style="--c: rgb(116, 135, 103)"></span>
+      <li><span class="legend__swatch" style="--c: rgb(110, 137, 108)"></span>
         <span><span class="legend__de">Wiese</span><span class="legend__en">Meadow / grassland</span></span></li>
-      <li><span class="legend__swatch" style="--c: rgb(87, 137, 95)"></span>
+      <li><span class="legend__swatch" style="--c: rgb(87, 145, 100)"></span>
         <span><span class="legend__de">Obstgarten</span><span class="legend__en">Orchard / fruit garden</span></span></li>
       <li><span class="legend__swatch" style="--c: rgb(124, 115, 104)"></span>
         <span><span class="legend__de">Niederwald</span><span class="legend__en">Coppice / low forest / brushwood</span></span></li>
@@ -362,10 +362,19 @@
       { label: 'Chmielnik', url: 'chmielnik_tiles/{z}/{x}/{y}.png', zIndex: 3  },
       { label: 'Kielnarowa', url: 'kielnarowa_tiles/{z}/{x}/{y}.png', zIndex: 2 }
     ],
+    // Below this zoom the historical tiles AND the parcel layers disappear
+    tileMinZoom: 12,
+    // Grundparzellen: toggleable, OFF at opening, hidden when zoomed out past tileMinZoom
     geojsonLayers: [
       { label: 'Kościółek Grundparzellen', url: 'data/kosciolek_region.geojson' },
       { label: 'Koszela Grundparzellen', url: 'data/koszela_region.geojson' }
     ],
+    // Always on, no toggle, visible at every zoom
+    galiciaOutline: {
+      url: 'data/galicia_region.geojson',
+      color: '#c62828',
+      weight: 5
+    },
     startOpacity: 0.8
   };
 
@@ -397,7 +406,7 @@
     label,
     instance: L.tileLayer(url, {
       zIndex,
-      minZoom: 12,
+      minZoom: CONFIG.tileMinZoom,
       maxZoom: 18,
       opacity: CONFIG.startOpacity,
       attribution: CONFIG.archiveAttribution
@@ -405,11 +414,29 @@
   }));
 
   /* ============================================================
-     3. GeoJSON overlays (all black), with visible load/error
-        feedback instead of a console-only error
+     3. GeoJSON overlays, with visible load/error feedback
+        instead of a console-only error
      ============================================================ */
+
+  // Panes: parcels draw under the Galicia outline. The parcels pane is
+  // hidden below tileMinZoom, so a layer stays checked but invisible,
+  // exactly like the historical tiles.
+  map.createPane('parcels').style.zIndex = 410;
+  map.createPane('galicia').style.zIndex = 420;
+
+  function updateParcelVisibility() {
+    const zoomedOut = map.getZoom() < CONFIG.tileMinZoom;
+    map.getPane('parcels').style.display = zoomedOut ? 'none' : '';
+    if (zoomedOut) map.closePopup();
+  }
+  map.on('zoomend', updateParcelVisibility);
+  updateParcelVisibility();
+
+  // Parcel layers (black dashed): NOT added to the map here, so they start off
   const regionLayers = CONFIG.geojsonLayers.map(({ label, url }) => {
     const layer = L.geoJSON(null, {
+      pane: 'parcels',
+      minZoom: CONFIG.tileMinZoom, // makes the layer-control checkbox grey out when zoomed out, like the tiles
       style: {
         color: '#2b2118',
         weight: 3,
@@ -424,17 +451,35 @@
           .join('');
         featureLayer.bindPopup(`<div class="info-box"><table>${rows}</table></div>`);
       }
-    }).addTo(map);
+    });
     return { label, url, layer };
   });
+
+  // Galicia outline: always on, solid thick red, not in the layer control,
+  // and not clickable so clicks fall through to the parcels beneath it
+  const galiciaLayer = L.geoJSON(null, {
+    pane: 'galicia',
+    interactive: false,
+    style: {
+      color: CONFIG.galiciaOutline.color,
+      weight: CONFIG.galiciaOutline.weight,
+      opacity: 1,
+      fill: false
+    }
+  }).addTo(map);
 
   const statusEl = document.createElement('div');
   statusEl.className = 'data-status panel';
   statusEl.textContent = 'Loading register…';
   document.body.appendChild(statusEl);
 
+  const loadTargets = [
+    ...regionLayers,
+    { label: 'galicia_region', url: CONFIG.galiciaOutline.url, layer: galiciaLayer }
+  ];
+
   Promise.allSettled(
-    regionLayers.map(({ label, url, layer }) =>
+    loadTargets.map(({ label, url, layer }) =>
       fetch(url)
         .then((res) => {
           if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
